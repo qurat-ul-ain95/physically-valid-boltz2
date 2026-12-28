@@ -117,7 +117,12 @@ def check_ligand_flatness(structure, constraints, buffer=0.25):
     centered_ring_5_coords = ring_5_coords - ring_5_coords.mean(axis=-2, keepdims=True)
     ring_5_vecs = np.linalg.svd(centered_ring_5_coords)[2][..., -1, :, None]
     ring_5_dists = np.abs((centered_ring_5_coords @ ring_5_vecs).squeeze(axis=-1))
-    ring_5_violations = np.all(ring_5_dists <= buffer, axis=-1)
+    # Flag a ring only when at least one atom deviates from the fitted plane by more
+    # than the tolerance. The original condition, np.all(ring_5_dists <= buffer), is
+    # inverted in both the reducer and the comparison, so it marked *planar* rings as
+    # violations and puckered ones as clean -- inconsistent with the ring-6 and
+    # planar-double-bond checks below, and it propagates into valid_ligand / valid.
+    ring_5_violations = np.any(ring_5_dists >= buffer, axis=-1)
 
     planar_ring_6_index = constraints.planar_ring_6_constraints["atom_idxs"]
     ring_6_coords = coords[planar_ring_6_index, :]
