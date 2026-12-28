@@ -75,6 +75,11 @@ upstream with `--use_potentials`; **GSP** is a Gauss–Seidel projection applied
 
 **Physical validity (%), Boltz evaluator**
 
+Computed with Boltz's own evaluation script, `scripts/eval/physcialsim_metrics.py`: a structure
+counts as valid when it has no inter-chain clash and no ligand-geometry violation (bond lengths,
+bond angles, internal clashes, planarity, chirality and stereo bonds). Run it via
+`scripts/eval/run_evals.py`.
+
 | Method | CASP15 | CASP16 | PB Complex | PB Monomer | Test |
 |---|---|---|---|---|---|
 | Boltz-2 | 61.5 | 53.5 | 28.3 | 84.0 | 48.6 |
@@ -83,6 +88,11 @@ upstream with `--use_potentials`; **GSP** is a Gauss–Seidel projection applied
 | **Ours** | 100.0 | 100.0 | 99.4 | 98.4 | 100.0 |
 
 **Physical validity (%), PoseBusters**
+
+Computed with [PoseBusters](https://github.com/maabuu/posebusters) **0.6.5** (RDKit 2026.03.6) at
+its default thresholds, over organic-ligand poses only. PoseBusters is an independent
+re-implementation of the physical checks, so it is not expected to agree cell-for-cell with the
+Boltz evaluator above.
 
 | Method | CASP15 | CASP16 | PB Complex | PB Monomer | Test |
 |---|---|---|---|---|---|
