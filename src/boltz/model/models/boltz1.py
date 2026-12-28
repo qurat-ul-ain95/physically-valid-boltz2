@@ -75,7 +75,6 @@ class Boltz1(LightningModule):
         min_dist: float = 2.0,
         max_dist: float = 22.0,
         predict_args: Optional[dict[str, Any]] = None,
-        steering_args: Optional[dict[str, Any]] = None,
         use_kernels: bool = False,
     ) -> None:
         super().__init__()
@@ -138,7 +137,6 @@ class Boltz1(LightningModule):
         self.validation_args = validation_args
         self.diffusion_loss_args = diffusion_loss_args
         self.predict_args = predict_args
-        self.steering_args = steering_args
 
         self.use_kernels = use_kernels
 
@@ -372,7 +370,6 @@ class Boltz1(LightningModule):
                     multiplicity=diffusion_samples,
                     max_parallel_samples=max_parallel_samples,
                     train_accumulate_token_repr=self.training,
-                    steering_args=self.steering_args,
                 )
             )
 

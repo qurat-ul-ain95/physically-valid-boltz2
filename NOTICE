@@ -1,0 +1,74 @@
+This software is a derivative work of Boltz.
+
+UPSTREAM
+    Project:   Boltz
+    Source:    https://github.com/jwohlwend/boltz
+    Version:   v2.2.1
+    Commit:    cb04aeccdd480fd4db707f0bbafde538397fa2ac
+    License:   MIT
+    Copyright: (c) 2024 Jeremy Wohlwend, Gabriele Corso, Saro Passaro
+
+    The upstream MIT license is reproduced unmodified in the LICENSE file of this
+    repository, as that license requires. Upstream releases both its code and its
+    model weights under the MIT license.
+
+    The first commit of this repository ("Import Boltz v2.2.1 from jwohlwend/boltz",
+    tagged v2.2.1-upstream) is the unmodified upstream tree. Every change made here
+    is therefore visible as:
+
+        git diff v2.2.1-upstream..main
+
+MODIFICATIONS
+    Copyright (c) 2026 Qurat-ul-Ain, University of Oxford
+    Released under the same MIT license terms as the upstream work.
+
+    This fork adds an inference-time physical-validity projection: each denoised
+    structure is projected onto the feasible set during sampling, so that returned
+    structures satisfy inter-chain steric and ligand-geometry constraints.
+
+    Added:
+        src/boltz/model/potentials/projection.py
+        src/boltz/model/potentials/sample_projection.py
+
+    Modified:
+        src/boltz/main.py                        CLI options, per-query performance summary
+        src/boltz/model/modules/diffusionv2.py   projection replaces upstream steering
+        src/boltz/model/modules/diffusion.py     upstream steering removed
+        src/boltz/model/models/boltz2.py
+        src/boltz/model/models/boltz1.py
+        src/boltz/data/parse/schema.py           stereo bond features
+        src/boltz/data/write/writer.py
+        src/boltz/__init__.py                    distribution name
+        pyproject.toml                           distribution name, version, entry points
+
+    Removed:
+        src/boltz/model/potentials/potentials.py   upstream FK-steering and guidance
+        src/boltz/model/potentials/schedules.py
+
+    This build runs the projection only. Upstream's `--use_potentials` steering
+    option is not available here. Use upstream Boltz for that.
+
+    This distribution is named `boltz-physical-validity` and versioned
+    independently of upstream, so that it cannot be mistaken for a release of
+    Boltz itself. The importable package is still `boltz`, so model checkpoints
+    and existing configuration files work unchanged.
+
+    Two console scripts are installed: `boltz`, the same name upstream uses, so
+    that existing commands and scripts run unchanged; and `boltz-pv`, an
+    unambiguous alias. Because `boltz` is shared with upstream, installing both
+    this distribution and upstream Boltz into one environment leaves whichever
+    was installed last owning that command. Use `boltz-pv` where the distinction
+    matters, or install the two in separate environments.
+
+CITATION
+    Work that uses this code should cite the upstream Boltz papers, as the
+    upstream README asks:
+
+        Boltz-2:  https://doi.org/10.1101/2025.06.14.659707
+                  Passaro et al., bioRxiv, 2025
+        Boltz-1:  https://doi.org/10.1101/2024.11.19.624167
+                  Wohlwend et al., bioRxiv, 2024
+
+    If the automatic MSA generation is used, upstream additionally asks that
+    ColabFold (Mirdita et al., 2022) be cited. The full BibTeX entries are in
+    the "Cite" section of README.md.

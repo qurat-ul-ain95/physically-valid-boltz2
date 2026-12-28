@@ -3,11 +3,30 @@ requires = ["setuptools >= 61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "boltz"
-version = "2.2.1"
+name = "boltz-physical-validity"
+version = "0.1.0"
 requires-python = ">=3.10,<3.13"
-description = "Boltz"
+description = "Boltz-2 with inference-time physical-validity projection (derived from jwohlwend/boltz v2.2.1)"
+authors = [{ name = "Qurat-ul-Ain" }]
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+keywords = [
+    "structural-biology",
+    "protein-structure-prediction",
+    "diffusion-models",
+    "physical-validity",
+    "boltz",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "torch>=2.2",
     "numpy>=1.26,<2.0",
@@ -34,7 +53,13 @@ dependencies = [
     "chembl_structure_pipeline==1.2.2",
 ]
 
+[project.urls]
+Homepage = "https://github.com/qurat-ul-ain95/physically-valid-boltz2"
+Paper = "https://arxiv.org/abs/2610.07037"
+Upstream = "https://github.com/jwohlwend/boltz"
+
 [project.scripts]
+boltz-pv = "boltz.main:cli"
 boltz = "boltz.main:cli"
 
 [project.optional-dependencies]

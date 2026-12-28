@@ -1,7 +1,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 try:  # noqa: SIM105
-    __version__ = version("boltz")
+    __version__ = version("boltz-physical-validity")
 except PackageNotFoundError:
     # package is not installed
     pass

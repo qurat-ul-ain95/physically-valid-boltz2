@@ -356,6 +356,21 @@ def compute_chiral_atom_constraints(mol, idx_map):
             neighbors = tuple(neighbor[0] for neighbor in neighbors)
             is_r = orientation == "R"
 
+            # Correct the R/S letter of centres whose fourth position is a lone pair:
+            # three neighbours and no hydrogen (sulfoxide and sulfonium S, selenoxide
+            # and selenonium Se, phosphine P, aziridine N).
+            #
+            # Why: FindMolChiralCenters uses RDKit's legacy CIP code here, and for these
+            # centres it returns the opposite letter. It calls esomeprazole R and the
+            # sulfur of SAM R; both are S. The neighbour order above is right, so only
+            # the letter needs correcting. useLegacyImplementation=False is not a
+            # substitute: its letters follow a different atom ranking from the
+            # _CIPRank used above, and 349 carbon centres in the CCD would become wrong.
+            #
+            # Some examples: 7wuy ligand SAM, atom SD, 7zca ligand IKF, atom S
+            if center.GetDegree() == 3 and center.GetTotalNumHs() == 0:
+                is_r = not is_r
+
             if len(neighbors) > 4 or center.GetHybridization() != HybridizationType.SP3:
                 continue
 
@@ -642,6 +657,22 @@ def get_mol(ccd: str, mols: dict, moldir: str) -> Mol:
 ####################################################################################################
 
 
+def _ccd_atom_pdb_name(atom, residue_ccd_name: str, *, single_heavy: bool) -> str:
+    """Atom name from a CCD reference mol.
+
+    Many ions (e.g. ZN) are single-atom components whose RDKit mol may omit the ``name`` property
+    that Boltz expects; fall back to CCD-style naming so parsing does not crash.
+    """
+    if atom.HasProp("name"):
+        return atom.GetProp("name")
+    if atom.HasProp("_Name"):
+        return atom.GetProp("_Name")
+    if single_heavy:
+        return residue_ccd_name
+    sym = Chem.GetPeriodicTable().GetElementSymbol(atom.GetAtomicNum())
+    return f"{sym.upper()}{atom.GetIdx()}"
+
+
 def parse_ccd_residue(
     name: str, ref_mol: Mol, res_idx: int, drop_leaving_atoms: bool = False
 ) -> Optional[ParsedResidue]:
@@ -678,7 +709,7 @@ def parse_ccd_residue(
             str(ref_atom.GetChiralTag()), unk_chirality
         )
         atom = ParsedAtom(
-            name=ref_atom.GetProp("name"),
+            name=_ccd_atom_pdb_name(ref_atom, name, single_heavy=True),
             element=ref_atom.GetAtomicNum(),
             charge=ref_atom.GetFormalCharge(),
             coords=pos,
@@ -715,7 +746,7 @@ def parse_ccd_residue(
             continue
 
         # Get atom name, charge, element and reference coordinates
-        atom_name = atom.GetProp("name")
+        atom_name = _ccd_atom_pdb_name(atom, name, single_heavy=False)
 
         # Drop leaving atoms for non-canonical amino acids.
         if drop_leaving_atoms and int(atom.GetProp("leaving_atom")):

@@ -1,8 +1,10 @@
 import multiprocessing
+import json
 import os
 import pickle
 import platform
 import tarfile
+import time
 import urllib.request
 import warnings
 from dataclasses import asdict, dataclass
@@ -31,6 +33,7 @@ from boltz.data.parse.yaml import parse_yaml
 from boltz.data.types import MSA, Manifest, Record
 from boltz.data.write.writer import BoltzAffinityWriter, BoltzWriter
 from boltz.model.models.boltz1 import Boltz1
+from boltz.model.potentials.sample_projection import physical_validity_settings
 from boltz.model.models.boltz2 import Boltz2
 
 CCD_URL = "https://huggingface.co/boltz-community/boltz-1/resolve/main/ccd.pkl"
@@ -50,6 +53,62 @@ BOLTZ2_AFFINITY_URL_WITH_FALLBACK = [
     "https://model-gateway.boltz.bio/boltz2_aff.ckpt",
     "https://huggingface.co/boltz-community/boltz-2/resolve/main/boltz2_aff.ckpt",
 ]
+
+
+def _performance_device_name() -> str:
+    """GPU model this run executed on, recorded alongside the timings.
+
+    Runtime and peak-memory numbers are only comparable between runs on the same device,
+    and until now the device was recoverable only from the SLURM log. Once those logs were
+    cleaned up the hardware behind a completed run became unknowable, which silently
+    invalidated an otherwise complete set of performance numbers. Recording it here makes
+    every performance_summary.json self-describing.
+    """
+    try:
+        if torch.cuda.is_available():
+            return torch.cuda.get_device_name(torch.cuda.current_device())
+    except Exception:  # noqa: BLE001 - never let instrumentation break a prediction
+        pass
+    return "unknown"
+
+
+def save_query_performance_summary(
+    *,
+    output_dir: Path,
+    query_name: str,
+    prediction_type: Literal["structure", "affinity"],
+    runtime_seconds: float,
+    peak_gpu_mem_allocated_mib: float | None = None,
+    peak_gpu_mem_reserved_mib: float | None = None,
+) -> None:
+    """Persist per-query runtime and optional peak GPU memory to output directory."""
+    query_output_dir = output_dir / "predictions" / query_name
+    query_output_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = query_output_dir / "performance_summary.json"
+
+    summary: dict[str, object] = {}
+    if summary_path.exists():
+        try:
+            with summary_path.open("r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                summary = loaded
+        except Exception:
+            summary = {}
+
+    metrics: dict[str, float] = {"runtime_seconds": float(runtime_seconds)}
+    if peak_gpu_mem_allocated_mib is not None:
+        metrics["peak_gpu_mem_allocated_mib"] = float(peak_gpu_mem_allocated_mib)
+    if peak_gpu_mem_reserved_mib is not None:
+        metrics["peak_gpu_mem_reserved_mib"] = float(peak_gpu_mem_reserved_mib)
+
+    summary["query_name"] = query_name
+    summary["device"] = _performance_device_name()
+    summary[prediction_type] = metrics
+
+    with summary_path.open("w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2, sort_keys=True)
+        f.write("\n")
 
 
 @dataclass
@@ -142,19 +201,6 @@ class Boltz2DiffusionParams:
     coordinate_augmentation: bool = True
     alignment_reverse_diff: bool = True
     synchronize_sigmas: bool = True
-
-
-@dataclass
-class BoltzSteeringParams:
-    """Steering parameters."""
-
-    fk_steering: bool = False
-    num_particles: int = 3
-    fk_lambda: float = 4.0
-    fk_resampling_interval: int = 3
-    physical_guidance_update: bool = False
-    contact_guidance_update: bool = True
-    num_gd_steps: int = 20
 
 
 @rank_zero_only
@@ -966,9 +1012,34 @@ def cli() -> None:
     default=None,
 )
 @click.option(
-    "--use_potentials",
+    "--physical_validity",
     is_flag=True,
-    help="Whether to use potentials for steering. Default is False.",
+    help=(
+        "Enforce physical validity during sampling: project each denoised structure "
+        "onto the feasible set (van der Waals separation between chains, ligand bond "
+        "and angle bounds, ligand clashes, planarity, and chiral centres). Off by "
+        "default, in which case sampling is stock Boltz-2."
+    ),
+)
+@click.option(
+    "--physical_validity_config",
+    type=click.Path(exists=True, path_type=Path),
+    help=(
+        "JSON file overriding the built-in physical-validity settings, in the same "
+        "shape as ProjectionSchedules; unknown keys are rejected rather than ignored. "
+        "Only needed to reproduce an ablation."
+    ),
+    default=None,
+)
+@click.option(
+    "--physical_validity_chirality",
+    is_flag=True,
+    hidden=True,
+    help=(
+        "Accepted for compatibility and no longer needed: chirality is part of "
+        "--physical_validity. Still requires --physical_validity, and still re-enables "
+        "the chirality term when a --physical_validity_config file switched it off."
+    ),
 )
 @click.option(
     "--model",
@@ -1067,7 +1138,9 @@ def predict(  # noqa: C901, PLR0915, PLR0912
     msa_server_password: Optional[str] = None,
     api_key_header: Optional[str] = None,
     api_key_value: Optional[str] = None,
-    use_potentials: bool = False,
+    physical_validity: bool = False,
+    physical_validity_config: Optional[Path] = None,
+    physical_validity_chirality: bool = False,
     model: Literal["boltz1", "boltz2"] = "boltz2",
     method: Optional[str] = None,
     affinity_mw_correction: Optional[bool] = False,
@@ -1129,7 +1202,8 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             click.echo("MSA server authentication: no credentials provided")
 
     # Create output directories
-    data = Path(data).expanduser()
+    predict_cli_path = Path(data).expanduser()
+    data = predict_cli_path
     out_dir = Path(out_dir).expanduser()
     out_dir = out_dir / f"boltz_results_{data.stem}"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1306,11 +1380,25 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             "write_full_pde": write_full_pde,
         }
 
-        steering_args = BoltzSteeringParams()
-        steering_args.fk_steering = use_potentials
-        steering_args.physical_guidance_update = use_potentials
-
+        # Inference-time steering (FK resampling and guidance) is not part of this
+        # fork; `--physical_validity` projects the denoised structure onto the
+        # feasible set instead. See boltz.model.potentials for the operator.
+        if os.environ.get("BOLTZ_PROJECTION_SCHEDULES_CONFIG"):
+            msg = (
+                "BOLTZ_PROJECTION_SCHEDULES_CONFIG is no longer read. Pass "
+                "--physical_validity (optionally with --physical_validity_config FILE)."
+            )
+            raise click.UsageError(msg)
+        projection_args = physical_validity_settings(
+            enabled=physical_validity,
+            config_path=physical_validity_config,
+            chirality=physical_validity_chirality,
+        )
+        if projection_args is not None and model == "boltz1":
+            msg = "--physical_validity is implemented for boltz2 only"
+            raise click.UsageError(msg)
         model_cls = Boltz2 if model == "boltz2" else Boltz1
+        extra_args = {} if model == "boltz1" else {"projection_args": projection_args}
         model_module = model_cls.load_from_checkpoint(
             checkpoint,
             strict=True,
@@ -1321,15 +1409,40 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             use_kernels=not no_kernels,
             pairformer_args=asdict(pairformer_args),
             msa_args=asdict(msa_args),
-            steering_args=asdict(steering_args),
+            **extra_args,
         )
         model_module.eval()
 
         # Compute structure predictions
+        structure_t0 = time.perf_counter()
+        peak_allocated_mib: float | None = None
+        peak_reserved_mib: float | None = None
+        if torch.cuda.is_available():
+            try:
+                torch.cuda.reset_peak_memory_stats()
+            except Exception:
+                pass
         trainer.predict(
             model_module,
             datamodule=data_module,
             return_predictions=False,
+        )
+        if torch.cuda.is_available():
+            try:
+                torch.cuda.synchronize()
+                peak_allocated_mib = torch.cuda.max_memory_allocated() / (1024**2)
+                peak_reserved_mib = torch.cuda.max_memory_reserved() / (1024**2)
+            except Exception:
+                peak_allocated_mib = None
+                peak_reserved_mib = None
+        structure_runtime_seconds = time.perf_counter() - structure_t0
+        save_query_performance_summary(
+            output_dir=out_dir,
+            query_name=predict_cli_path.stem,
+            prediction_type="structure",
+            runtime_seconds=structure_runtime_seconds,
+            peak_gpu_mem_allocated_mib=peak_allocated_mib,
+            peak_gpu_mem_reserved_mib=peak_reserved_mib,
         )
 
     # Check if affinity predictions are needed
@@ -1383,11 +1496,7 @@ def predict(  # noqa: C901, PLR0915, PLR0912
         if affinity_checkpoint is None:
             affinity_checkpoint = cache / "boltz2_aff.ckpt"
 
-        steering_args = BoltzSteeringParams()
-        steering_args.fk_steering = False
-        steering_args.physical_guidance_update = False
-        steering_args.contact_guidance_update = False
-        
+        # The affinity head does no structure sampling, so nothing to project.
         model_module = Boltz2.load_from_checkpoint(
             affinity_checkpoint,
             strict=True,
@@ -1397,16 +1506,40 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             ema=False,
             pairformer_args=asdict(pairformer_args),
             msa_args=asdict(msa_args),
-            steering_args=asdict(steering_args),
             affinity_mw_correction=affinity_mw_correction,
         )
         model_module.eval()
 
         trainer.callbacks[0] = pred_writer
+        affinity_t0 = time.perf_counter()
+        peak_allocated_mib = None
+        peak_reserved_mib = None
+        if torch.cuda.is_available():
+            try:
+                torch.cuda.reset_peak_memory_stats()
+            except Exception:
+                pass
         trainer.predict(
             model_module,
             datamodule=data_module,
             return_predictions=False,
+        )
+        if torch.cuda.is_available():
+            try:
+                torch.cuda.synchronize()
+                peak_allocated_mib = torch.cuda.max_memory_allocated() / (1024**2)
+                peak_reserved_mib = torch.cuda.max_memory_reserved() / (1024**2)
+            except Exception:
+                peak_allocated_mib = None
+                peak_reserved_mib = None
+        affinity_runtime_seconds = time.perf_counter() - affinity_t0
+        save_query_performance_summary(
+            output_dir=out_dir,
+            query_name=predict_cli_path.stem,
+            prediction_type="affinity",
+            runtime_seconds=affinity_runtime_seconds,
+            peak_gpu_mem_allocated_mib=peak_allocated_mib,
+            peak_gpu_mem_reserved_mib=peak_reserved_mib,
         )
 
 

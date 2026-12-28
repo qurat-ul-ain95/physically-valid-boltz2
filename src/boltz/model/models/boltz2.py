@@ -96,7 +96,7 @@ class Boltz2(LightningModule):
         use_residue_feats_atoms: bool = False,
         conditioning_cutoff_min: float = 4.0,
         conditioning_cutoff_max: float = 20.0,
-        steering_args: Optional[dict] = None,
+        projection_args: Optional[dict] = None,
         use_templates: bool = False,
         compile_templates: bool = False,
         predict_bfactor: bool = False,
@@ -132,7 +132,7 @@ class Boltz2(LightningModule):
         self.validation_args = validation_args
         self.diffusion_loss_args = diffusion_loss_args
         self.predict_args = predict_args
-        self.steering_args = steering_args
+        self.projection_args = projection_args
 
         # Training metrics
         if validate_structure:
@@ -538,7 +538,7 @@ class Boltz2(LightningModule):
                         atom_mask=feats["atom_pad_mask"].float(),
                         multiplicity=diffusion_samples,
                         max_parallel_samples=max_parallel_samples,
-                        steering_args=self.steering_args,
+                        projection_args=self.projection_args,
                         diffusion_conditioning=diffusion_conditioning,
                     )
                     dict_out.update(struct_out)

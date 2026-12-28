@@ -212,6 +212,8 @@ class BoltzWriter(BasePredictionWriter):
                         }
                         for idx1 in prediction["pair_chains_iptm"]
                     }
+                    confidence_summary_dict["num_atoms"] = len(new_structure.atoms)
+
                     with path.open("w") as f:
                         f.write(
                             json.dumps(

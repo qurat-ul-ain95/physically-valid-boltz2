@@ -1,117 +1,157 @@
-<div align="center">
-  <div>&nbsp;</div>
-  <img src="docs/boltz2_title.png" width="300"/>
-  <img src="https://model-gateway.boltz.bio/a.png?x-pxid=bce1627f-f326-4bff-8a97-45c6c3bc929d" />
+# Inference-Time Projection for Physically Valid Biomolecular Diffusion Models
 
-[Boltz-1](https://doi.org/10.1101/2024.11.19.624167) | [Boltz-2](https://doi.org/10.1101/2025.06.14.659707) |
-[Slack](https://boltz.bio/join-slack) <br> <br>
-</div>
+This repository runs **Boltz-2 with physical-validity corrections**. During sampling, each denoised
+structure is projected onto the feasible set, so the structures that come out satisfy inter-chain
+van der Waals separation, ligand bond and angle bounds, ligand internal clashes, ring and conjugated
+planarity, and correct chiral centres.
 
+It is the code for the paper
+[**Inference-Time Projection for Physically Valid Biomolecular Diffusion Models**](https://arxiv.org/abs/2610.07037)
+(arXiv:2610.07037).
 
+This is a derivative work of [Boltz](https://github.com/jwohlwend/boltz) v2.2.1. The first commit of
+this repository is the unmodified upstream tree, tagged `v2.2.1-upstream`, so every change made here
+is visible as `git diff v2.2.1-upstream..main`. See [NOTICE](https://github.com/qurat-ul-ain95/physically-valid-boltz2/blob/main/NOTICE) for the full attribution.
 
-![](docs/boltz1_pred_figure.png)
+Upstream Boltz offers FK steering and guidance through `--use_potentials`. **That option does not
+exist in this build**: `potentials.py` and `schedules.py` were removed, and the projection replaces
+upstream steering inside the diffusion module. If you want potentials, use
+[upstream Boltz](https://github.com/jwohlwend/boltz) instead; the two are not meant to be combined.
 
-
-## Introduction
-
-Boltz is a family of models for biomolecular interaction prediction. Boltz-1 was the first fully open source model to approach AlphaFold3 accuracy. Our latest work Boltz-2 is a new biomolecular foundation model that goes beyond AlphaFold3 and Boltz-1 by jointly modeling complex structures and binding affinities, a critical component towards accurate molecular design. Boltz-2 is the first deep learning model to approach the accuracy of physics-based free-energy perturbation (FEP) methods, while running 1000x faster — making accurate in silico screening practical for early-stage drug discovery.
-
-All the code and weights are provided under MIT license, making them freely available for both academic and commercial uses. For more information about the model, see the [Boltz-1](https://doi.org/10.1101/2024.11.19.624167) and [Boltz-2](https://doi.org/10.1101/2025.06.14.659707) technical reports. To discuss updates, tools and applications join our [Slack channel](https://boltz.bio/join-slack).
+Training, data processing and the upstream evaluation pipeline are unchanged by this work and are not
+documented here. Refer to the [upstream Boltz repository](https://github.com/jwohlwend/boltz) for
+those instructions.
 
 ## Installation
 
-> Note: we recommend installing boltz in a fresh python environment
-
-Install boltz with PyPI (recommended):
+> We recommend installing into a fresh Python environment (3.10–3.12).
 
 ```
-pip install boltz[cuda] -U
+pip install 'boltz-physical-validity[cuda]'
 ```
 
-or directly from GitHub for daily updates:
+Or from source:
 
 ```
-git clone https://github.com/jwohlwend/boltz.git
-cd boltz; pip install -e .[cuda]
+git clone https://github.com/qurat-ul-ain95/physically-valid-boltz2.git
+cd physically-valid-boltz2
+pip install -e '.[cuda]'
 ```
 
-If you are installing on CPU-only or non-CUDA GPus hardware, remove `[cuda]` from the above commands. Note that the CPU version is significantly slower than the GPU version.
+On CPU-only or non-CUDA hardware, drop `[cuda]`. The CPU version is much slower.
 
 ## Inference
 
-You can run inference using Boltz with:
+Stock Boltz-2 sampling, unchanged from upstream:
 
 ```
 boltz predict input_path --use_msa_server
 ```
 
-`input_path` should point to a YAML file, or a directory of YAML files for batched processing, describing the biomolecules you want to model and the properties you want to predict (e.g. affinity). To see all available options: `boltz predict --help` and for more information on these input formats, see our [prediction instructions](docs/prediction.md). By default, the `boltz` command will run the latest version of the model.
+To run **with the physical-validity projection**, add one flag:
 
+```
+boltz predict input_path --use_msa_server --physical_validity
+```
 
-### Binding Affinity Prediction
-There are two main predictions in the affinity output: `affinity_pred_value` and `affinity_probability_binary`. They are trained on largely different datasets, with different supervisions, and should be used in different contexts. The `affinity_probability_binary` field should be used to detect binders from decoys, for example in a hit-discovery stage. Its value ranges from 0 to 1 and represents the predicted probability that the ligand is a binder. The `affinity_pred_value` aims to measure the specific affinity of different binders and how this changes with small modifications of the molecule. This should be used in ligand optimization stages such as hit-to-lead and lead-optimization. It reports a binding affinity value as `log10(IC50)`, derived from an `IC50` measured in `μM`. More details on how to run affinity predictions and parse the output can be found in our [prediction instructions](docs/prediction.md).
+`input_path` is a YAML file, or a directory of YAML files for batched processing. For the input
+format, affinity prediction, MSA server authentication and all other prediction options, see the
+[prediction instructions](https://github.com/qurat-ul-ain95/physically-valid-boltz2/blob/main/docs/prediction.md) and `boltz predict --help`.
 
-## Authentication to MSA Server
+`--physical_validity` turns on every constraint family at once — inter-chain van der Waals, ligand
+distance geometry (bonds, angles, internal clashes, planarity) and chirality, including the E/Z
+stereo-bond correction. The projection acts only on the last portion of the sampling trajectory.
+On a target with
+no ligand, the ligand-geometry and chirality terms have nothing to act on and only the inter-chain
+van der Waals term applies; on a single-chain target with no ligand, nothing applies and the output is
+unchanged.
 
-When using the `--use_msa_server` option with a server that requires authentication, you can provide credentials in one of two ways. More information is available in our [prediction instructions](docs/prediction.md).
- 
-## Evaluation
+## Results
 
-⚠️ **Coming soon: updated evaluation code for Boltz-2!**
+Five diffusion samples per target, 200 sampling steps, 10 recycling steps, seed 1. Percentages are
+over all samples, not a top-1 or oracle selection. **Boltz-2** is stock upstream; **Boltz-2x** is
+upstream with `--use_potentials`; **GSP** is a Gauss–Seidel projection applied once after sampling;
+**Ours** is the in-loop projection in this repository.
 
-To encourage reproducibility and facilitate comparison with other models, on top of the existing Boltz-1 evaluation pipeline, we will soon provide the evaluation scripts and structural predictions for Boltz-2, Boltz-1, Chai-1 and AlphaFold3 on our test benchmark dataset, and our affinity predictions on the FEP+ benchmark, CASP16 and our MF-PCBA test set.
+**Physical validity (%), Boltz evaluator**
 
-![Affinity test sets evaluations](docs/pearson_plot.png)
-![Test set evaluations](docs/plot_test_boltz2.png)
+| Method | CASP15 | CASP16 | PB Complex | PB Monomer | Test |
+|---|---|---|---|---|---|
+| Boltz-2 | 61.5 | 53.5 | 28.3 | 84.0 | 48.6 |
+| Boltz-2x | 99.7 | 100.0 | 99.3 | 98.5 | 99.6 |
+| GSP | 100.0 | 98.5 | 99.0 | 98.4 | 99.6 |
+| **Ours** | 100.0 | 100.0 | 99.4 | 98.4 | 100.0 |
 
+**Physical validity (%), PoseBusters**
 
-## Training
+| Method | CASP15 | CASP16 | PB Complex | PB Monomer | Test |
+|---|---|---|---|---|---|
+| Boltz-2 | 35.0 | 31.1 | 67.2 | 90.7 | 42.9 |
+| Boltz-2x | 93.3 | 71.1 | 98.3 | 99.6 | 90.6 |
+| GSP | 88.3 | 77.8 | 98.1 | 99.0 | 90.0 |
+| **Ours** | 100.0 | 100.0 | 98.6 | 99.7 | 95.3 |
 
-⚠️ **Coming soon: updated training code for Boltz-2!**
+The projection improves physical validity without affecting structural quality:
 
-If you're interested in retraining the model, currently for Boltz-1 but soon for Boltz-2, see our [training instructions](docs/training.md).
+**LDDT**
 
+| Method | CASP15 | CASP16 | PB Complex | PB Monomer | Test |
+|---|---|---|---|---|---|
+| Boltz-2 | 0.449 | 0.437 | 0.900 | 0.954 | 0.824 |
+| Boltz-2x | 0.450 | 0.438 | 0.900 | 0.955 | 0.826 |
+| GSP | 0.447 | 0.432 | 0.898 | 0.954 | 0.820 |
+| **Ours** | 0.448 | 0.434 | 0.899 | 0.954 | 0.823 |
 
-## Contributing
+**LDDT-PLI**
 
-We welcome external contributions and are eager to engage with the community. Connect with us on our [Slack channel](https://boltz.bio/join-slack) to discuss advancements, share insights, and foster collaboration around Boltz-2.
-
-On recent NVIDIA GPUs, Boltz leverages the acceleration provided by [NVIDIA  cuEquivariance](https://developer.nvidia.com/cuequivariance) kernels. Boltz also runs on Tenstorrent hardware thanks to a [fork](https://github.com/moritztng/tt-boltz) by Moritz Thüning.
+| Method | CASP15 | CASP16 | PB Complex | PB Monomer | Test |
+|---|---|---|---|---|---|
+| Boltz-2 | 0.519 | 0.309 | 0.807 | 0.898 | 0.582 |
+| Boltz-2x | 0.530 | 0.314 | 0.815 | 0.900 | 0.579 |
+| GSP | 0.520 | 0.309 | 0.805 | 0.896 | 0.581 |
+| **Ours** | 0.523 | 0.310 | 0.808 | 0.898 | 0.582 |
 
 ## License
 
-Our model and code are released under MIT License, and can be freely used for both academic and commercial purposes.
-
+MIT, as upstream. See [LICENSE](https://github.com/qurat-ul-ain95/physically-valid-boltz2/blob/main/LICENSE) and [NOTICE](https://github.com/qurat-ul-ain95/physically-valid-boltz2/blob/main/NOTICE).
 
 ## Cite
 
-If you use this code or the models in your research, please cite the following papers:
+If you use this code, please cite this work and the upstream Boltz papers:
 
 ```bibtex
+@article{quratulain2026projection,
+  title   = {Inference-Time Projection for Physically Valid Biomolecular Diffusion Models},
+  author  = {{Qurat-ul-ain} and Teh, Yee Whye and Deane, Charlotte M. and Cagiada, Matteo},
+  journal = {arXiv preprint arXiv:2610.07037},
+  year    = {2026},
+  doi     = {10.48550/arXiv.2610.07037}
+}
+
 @article{passaro2025boltz2,
-  author = {Passaro, Saro and Corso, Gabriele and Wohlwend, Jeremy and Reveiz, Mateo and Thaler, Stephan and Somnath, Vignesh Ram and Getz, Noah and Portnoi, Tally and Roy, Julien and Stark, Hannes and Kwabi-Addo, David and Beaini, Dominique and Jaakkola, Tommi and Barzilay, Regina},
-  title = {Boltz-2: Towards Accurate and Efficient Binding Affinity Prediction},
-  year = {2025},
-  doi = {10.1101/2025.06.14.659707},
+  author  = {Passaro, Saro and Corso, Gabriele and Wohlwend, Jeremy and Reveiz, Mateo and Thaler, Stephan and Somnath, Vignesh Ram and Getz, Noah and Portnoi, Tally and Roy, Julien and Stark, Hannes and Kwabi-Addo, David and Beaini, Dominique and Jaakkola, Tommi and Barzilay, Regina},
+  title   = {Boltz-2: Towards Accurate and Efficient Binding Affinity Prediction},
+  year    = {2025},
+  doi     = {10.1101/2025.06.14.659707},
   journal = {bioRxiv}
 }
 
 @article{wohlwend2024boltz1,
-  author = {Wohlwend, Jeremy and Corso, Gabriele and Passaro, Saro and Getz, Noah and Reveiz, Mateo and Leidal, Ken and Swiderski, Wojtek and Atkinson, Liam and Portnoi, Tally and Chinn, Itamar and Silterra, Jacob and Jaakkola, Tommi and Barzilay, Regina},
-  title = {Boltz-1: Democratizing Biomolecular Interaction Modeling},
-  year = {2024},
-  doi = {10.1101/2024.11.19.624167},
+  author  = {Wohlwend, Jeremy and Corso, Gabriele and Passaro, Saro and Getz, Noah and Reveiz, Mateo and Leidal, Ken and Swiderski, Wojtek and Atkinson, Liam and Portnoi, Tally and Chinn, Itamar and Silterra, Jacob and Jaakkola, Tommi and Barzilay, Regina},
+  title   = {Boltz-1: Democratizing Biomolecular Interaction Modeling},
+  year    = {2024},
+  doi     = {10.1101/2024.11.19.624167},
   journal = {bioRxiv}
 }
 ```
 
-In addition if you use the automatic MSA generation, please cite:
+If you use the automatic MSA generation, please also cite ColabFold:
 
 ```bibtex
 @article{mirdita2022colabfold,
-  title={ColabFold: making protein folding accessible to all},
-  author={Mirdita, Milot and Sch{\"u}tze, Konstantin and Moriwaki, Yoshitaka and Heo, Lim and Ovchinnikov, Sergey and Steinegger, Martin},
-  journal={Nature methods},
-  year={2022},
+  title   = {ColabFold: making protein folding accessible to all},
+  author  = {Mirdita, Milot and Sch{\"u}tze, Konstantin and Moriwaki, Yoshitaka and Heo, Lim and Ovchinnikov, Sergey and Steinegger, Martin},
+  journal = {Nature Methods},
+  year    = {2022}
 }
 ```
